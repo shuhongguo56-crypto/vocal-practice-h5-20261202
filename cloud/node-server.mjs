@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
 import { exercises } from '../catalog.js';
 import { DiskBucket } from './disk-bucket.mjs';
 import { practiceApi } from './practice-api.mjs';
@@ -120,8 +121,16 @@ async function handle(request,response,environment) {
   const result = await app.fetch(upstream,environment,{
     waitUntil(promise) { void promise.catch(() => console.error('一次后台录音清理失败，将按时重试。')); }
   });
-  response.writeHead(result.status,Object.fromEntries(result.headers));
-  if (result.body) await pipeline(Readable.fromWeb(result.body),response);
+  const outgoing = Object.fromEntries(result.headers);
+  const compress = result.body && /^text\/(?:html|css|javascript)\b/i.test(outgoing['content-type'] || '') && /(?:^|,\s*)gzip\b/.test(request.headers['accept-encoding'] || '');
+  if (compress) {
+    delete outgoing['content-length'];
+    outgoing['content-encoding'] = 'gzip';
+    outgoing.vary = outgoing.vary ? `${outgoing.vary}, Accept-Encoding` : 'Accept-Encoding';
+  }
+  response.writeHead(result.status,outgoing);
+  if (compress) await pipeline(Readable.fromWeb(result.body),createGzip(),response);
+  else if (result.body) await pipeline(Readable.fromWeb(result.body),response);
   else response.end();
 }
 

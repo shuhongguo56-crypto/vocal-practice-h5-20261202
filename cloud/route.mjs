@@ -9,11 +9,18 @@ const browserHeaders = {
 };
 let lastShareCleanup = 0;
 
-function browserResponse(request, body, type, status = 200) {
+function browserResponse(request, body, type, status = 200, extraHeaders = {}) {
   return new Response(request.method === 'HEAD' ? null : body, {
     status,
-    headers: {...browserHeaders,'Content-Type':`${type}; charset=utf-8`}
+    headers: {...browserHeaders,'Content-Type':`${type}; charset=utf-8`,...extraHeaders}
   });
+}
+
+function embeddedPageResponse(request,page) {
+  const csp = browserHeaders['Content-Security-Policy']
+    .replace("script-src 'self'",`script-src 'self' '${page.scriptHash}'`)
+    .replace("style-src 'self'",`style-src 'self' '${page.styleHash}'`);
+  return browserResponse(request,page.html,'text/html',200,{'Content-Security-Policy':csp});
 }
 
 export default {
@@ -29,15 +36,14 @@ export default {
     }
     if (path.startsWith('/api/')) return api.fetch(request,env,context);
     if (!['GET','HEAD'].includes(request.method)) return browserResponse(request,'不支持这个操作。','text/plain',405);
-    if (/^\/teacher\/[a-f0-9]{64}\/?$/.test(path)) return browserResponse(request,teacherAssets.html,'text/html');
+    if (/^\/teacher\/[a-f0-9]{64}\/?$/.test(path)) return embeddedPageResponse(request,embeddedPages.teacherPage);
     if (path === '/teacher.js') return browserResponse(request,teacherAssets.script,'text/javascript');
     if (path === '/teacher.css') return browserResponse(request,teacherAssets.styles,'text/css');
     if (path === '/') {
       return browserResponse(request,'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>练声作业</title><link href="/teacher.css" rel="stylesheet"><main class="teacher-shell"><h1>练声作业</h1><p>打开你收到的作业链接，就能在一页收听本次提交的录音。练习请使用你的个人链接。</p></main></html>','text/html');
     }
     if (path === '/practice' || path === '/practice/') {
-      const html = ownerAssets['index.html'].replace('href="styles.css"','href="/styles.css"').replace('src="app.js"','src="/app.js"');
-      return browserResponse(request,html,'text/html');
+      return embeddedPageResponse(request,embeddedPages.practicePage);
     }
     const asset = path.slice(1);
     if (Object.hasOwn(ownerAssets,asset) && asset !== 'index.html') {
