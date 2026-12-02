@@ -133,13 +133,15 @@ async function loadTrack(exercise) {
   const controller = new AbortController();
   state.trackLoad = controller;
   state.trackReady = false;
+  state.streamActive = false;
   accompaniment.removeAttribute('src');
   accompaniment.load();
   $('#reference-name').textContent = '正在加载这首练习曲…';
   updateRecorder('练习曲加载完成后就可以录音。');
   try {
-    const track = await state.cloud.readTrack(exercise.id,{signal:controller.signal});
+    const track = await (state.streamFailed ? state.cloud.readTrack(exercise.id,{signal:controller.signal}) : state.cloud.streamTrack(exercise.id,{signal:controller.signal}));
     if (controller.signal.aborted) return;
+    state.streamActive = Boolean(track.streaming);
     accompaniment.src = track.url;
     $('#reference-name').textContent = exercise.audioName;
     state.trackReady = true;
@@ -634,6 +636,16 @@ $('#backing-volume').addEventListener('input',event => {
   syncVolume();
 });
 accompaniment.addEventListener('error',() => {
+  if (state.cloud && state.streamActive) {
+    state.streamActive = false;
+    state.streamFailed = true;
+    state.trackReady = false;
+    $('#reference-name').textContent = '当前浏览器无法直接播放这首曲子，可以重新加载。';
+    $('#reload-track').hidden = false;
+    if (!state.session) updateRecorder('请点重新加载音频。');
+    else if (state.session.phase === 'recording') void finishRecording();
+    return;
+  }
   $('#app-error').dataset.kind = 'player';
   showError('这首练习曲没能播放。请通过启动程序打开页面，并确认 tracks 文件夹完整。');
   if (state.session?.phase === 'recording') void finishRecording();

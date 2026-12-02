@@ -108,7 +108,7 @@ async function handle(request,response,environment) {
     return;
   }
   const headers = new Headers();
-  for (const name of ['authorization','origin','content-type','content-length','range','if-none-match','access-control-request-method','access-control-request-headers']) {
+  for (const name of ['authorization','cookie','origin','content-type','content-length','range','if-none-match','access-control-request-method','access-control-request-headers']) {
     const value = request.headers[name];
     if (typeof value === 'string') headers.set(name,value);
   }

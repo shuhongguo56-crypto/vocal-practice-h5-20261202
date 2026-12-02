@@ -40,6 +40,26 @@ export const practiceApi = (() => {
     return diff === 0;
   }
 
+  const MEDIA_SESSION_MS = 30 * 60 * 1000;
+  async function mediaSignature(env, expiresAt) {
+    const key = await crypto.subtle.importKey('raw',encoder.encode(env.OWNER_TOKEN),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+    const bytes = new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(`practice-media:${expiresAt}`)));
+    return [...bytes].map(value=>value.toString(16).padStart(2,'0')).join('');
+  }
+
+  async function mediaAuthorized(request, env, now) {
+    if (typeof env.OWNER_TOKEN !== 'string' || env.OWNER_TOKEN.length < 32) return false;
+    const value = (request.headers.get('Cookie') || '').split(';').map(part=>part.trim()).find(part=>part.startsWith('vocal_media='));
+    const match = /^vocal_media=(\d{13})\.([a-f0-9]{64})$/.exec(value || '');
+    if (!match) return false;
+    const expiresAt = Number(match[1]);
+    if (expiresAt <= now || expiresAt > now + MEDIA_SESSION_MS) return false;
+    const actual = match[2], expected = await mediaSignature(env,expiresAt);
+    let difference = 0;
+    for (let i=0; i<expected.length; i++) difference |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+    return difference === 0;
+  }
+
   function permittedOrigin(request, env) {
     const origin = request.headers.get('Origin');
     if (!origin) return null;
@@ -257,17 +277,24 @@ export const practiceApi = (() => {
   async function route(request, env, context) {
     const url = new URL(request.url), path = url.pathname;
     if (!path.startsWith('/api/practice/')) return responseJSON({ error: '未找到接口。' }, 404);
-    // Authenticate before disclosing fixed exercise IDs, track sizes, or catalog data.
-    if (!await authorize(request, env)) reject(401, '请使用自己的完整练声链接。');
+    const now = Date.now();
+    const trackMatch = /^\/api\/practice\/track\/([a-z0-9-]+)$/.exec(path);
+    // Only native playback of permanent tracks may use the short-lived read cookie.
+    const mediaAccess = trackMatch && ['GET','HEAD'].includes(request.method) && await mediaAuthorized(request,env,now);
+    if (!mediaAccess && !await authorize(request, env)) reject(401, '请使用自己的完整练声链接。');
     if (!env.BUCKET) reject(503, '练声同步服务尚未配置存储。');
     const origin = request.headers.get('Origin');
     if (origin && !permittedOrigin(request, env)) reject(403, '这个网页地址未获准访问练声资料。');
-    const now = Date.now();
+    if (path === '/api/practice/playback' && request.method === 'POST') {
+      if (new URL(request.url).protocol !== 'https:' || typeof env.OWNER_TOKEN !== 'string' || env.OWNER_TOKEN.length < 32) reject(501,'该服务使用音频下载方式。');
+      const expiresAt = now + MEDIA_SESSION_MS;
+      const signature = await mediaSignature(env,expiresAt);
+      return responseJSON({ready:true,expiresAt},200,{'Set-Cookie':`vocal_media=${expiresAt}.${signature}; Max-Age=${MEDIA_SESSION_MS/1000}; Path=/api/practice/track/; Secure; HttpOnly; SameSite=Strict`});
+    }
     if (path === '/api/practice/catalog' && request.method === 'GET') {
       if (!Array.isArray(env.PRACTICE_CATALOG)) reject(503, '练习目录尚未配置。');
       return responseJSON(env.PRACTICE_CATALOG);
     }
-    const trackMatch = /^\/api\/practice\/track\/([a-z0-9-]+)$/.exec(path);
     if (trackMatch) return track(request, env, trackMatch[1]);
     if (path === '/api/practice/recordings') {
       if (context?.waitUntil) context.waitUntil(cleanup(env.BUCKET, now, 1).catch(() => {}));

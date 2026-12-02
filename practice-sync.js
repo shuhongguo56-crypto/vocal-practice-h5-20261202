@@ -117,9 +117,10 @@ export function cloudPractice(options = {}) {
 function createClient({ token, origin, fetcher, urlAPI }) {
   let trackCache = null;
   let trackGeneration = 0;
+  let mediaSessionUntil = 0;
   const knownDeleted = new Set();
 
-  async function request(path, { method = 'GET', body, mimeType, signal, timeout = 30_000, responseType = 'json' } = {}) {
+  async function request(path, { method = 'GET', body, mimeType, signal, timeout = 30_000, responseType = 'json', cookies = false } = {}) {
     checkSignal(signal);
     const controller = new AbortController();
     const onAbort = () => controller.abort();
@@ -131,7 +132,7 @@ function createClient({ token, origin, fetcher, urlAPI }) {
       if (mimeType) headers['Content-Type'] = mimeType;
       const response = await fetcher(`${origin}${path}`, {
         method, headers, body, signal: controller.signal,
-        cache: 'no-store', credentials: 'omit', redirect: 'error',
+        cache: 'no-store', credentials: cookies ? 'same-origin' : 'omit', redirect: 'error',
         mode: 'same-origin', referrerPolicy: 'no-referrer',
       });
       if (!response.ok) {
@@ -212,6 +213,23 @@ function createClient({ token, origin, fetcher, urlAPI }) {
     return { blob, url, mimeType: blob.type };
   }
 
+  async function streamTrack(id,{signal}={}) {
+    validateTrackId(id);
+    if (!origin.startsWith('https:')) return readTrack(id,{signal});
+    if (mediaSessionUntil < Date.now()+60_000) {
+      try {
+        const result = await request('/api/practice/playback',{method:'POST',signal,cookies:true});
+        if (result?.ready !== true || !Number.isSafeInteger(result.expiresAt)) throw invalidResponse();
+        mediaSessionUntil = result.expiresAt;
+      } catch (error) {
+        if (error.status === 404 || error.status === 501) return readTrack(id,{signal});
+        throw error;
+      }
+    }
+    checkSignal(signal);
+    return {url:`${origin}/api/practice/track/${id}`,streaming:true};
+  }
+
   async function readRecording(id, { signal } = {}) {
     validateId(id);
     return request(`/api/practice/recordings/${id}/audio`, { signal, responseType: 'blob', timeout: 120_000 });
@@ -248,5 +266,5 @@ function createClient({ token, origin, fetcher, urlAPI }) {
     trackCache = null;
   }
 
-  return Object.freeze({ token, readCatalog, listRecordings, readTrack, readRecording, uploadRecording, deleteRecording, dispose });
+  return Object.freeze({ token, readCatalog, listRecordings, readTrack, streamTrack, readRecording, uploadRecording, deleteRecording, dispose });
 }
