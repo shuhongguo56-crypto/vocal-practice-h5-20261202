@@ -1,0 +1,8 @@
+node_modules/
+cloud/dist/
+tracks/
+vocal-private-data/
+.env
+.env.*
+*.zip
+*.tar.gz

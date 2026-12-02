@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>练声作业 · 老师收听</title>
+  <link rel="stylesheet" href="/teacher.css">
+  <script type="module" src="/teacher.js"></script>
+</head>
+<body>
+  <main class="teacher-shell">
+    <header class="masthead">
+      <span class="brand-mark" aria-hidden="true">练</span>
+      <span>练声作业台<span class="brand-divider" aria-hidden="true">／</span>老师收听</span>
+    </header>
+
+    <section id="page-state" class="page-state" role="status" aria-live="polite" aria-busy="true">
+      <span id="loading-indicator" class="loading-indicator" aria-hidden="true"></span>
+      <h1 id="state-title">正在打开练声作业</h1>
+      <p id="state-message">稍等片刻，正在读取已提交的录音。</p>
+      <button id="retry-button" class="retry-button" type="button" hidden>重新加载</button>
+    </section>
+
+    <section id="assignment" aria-labelledby="assignment-title" hidden>
+      <header class="assignment-heading">
+        <div>
+          <p class="assignment-date"><time id="assignment-date"></time></p>
+          <h1 id="assignment-title">练声作业</h1>
+          <p id="assignment-summary" class="assignment-summary"></p>
+        </div>
+        <span class="assignment-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      </header>
+      <p class="play-instruction">点击每条录音的播放按钮，即可收听。</p>
+      <ol id="recording-list" class="recording-list" aria-label="本次提交的练声作业"></ol>
+      <footer class="assignment-footer">
+        <p id="expiry-message"></p>
+        <p>只展示这次提交的作业，无需登录。</p>
+      </footer>
+    </section>
+    <noscript><p class="noscript-message">请允许浏览器运行 JavaScript 后，再打开这份练声作业。</p></noscript>
+  </main>
+</body>
+</html>
