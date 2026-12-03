@@ -42,9 +42,11 @@ async function loadOwnerToken() {
 }
 
 const ownerHash = process.env.VOCAL_OWNER_TOKEN_HASH;
+const mediaSecret = process.env.VOCAL_MEDIA_SECRET;
 if (REPLIT_MODE && (typeof ownerHash !== 'string' || !/^[a-f0-9]{64}$/.test(ownerHash))) {
   throw new Error('云端部署需要有效的个人练习密钥摘要。');
 }
+if (mediaSecret !== undefined && !/^[a-f0-9]{64}$/.test(mediaSecret)) throw new Error('VOCAL_MEDIA_SECRET 需要 64 个随机十六进制字符。');
 const ownerToken = REPLIT_MODE ? undefined : await loadOwnerToken();
 if (process.argv.includes('--owner-link')) {
   if (!ownerToken) throw new Error('云端部署的个人链接由发布者保管。');
@@ -142,7 +144,7 @@ async function serve(token) {
   const bucket = REPLIT_MODE ? new (await import('./replit-bucket.mjs')).ReplitBucket() : new DiskBucket(resolve(DATA_DIRECTORY,'objects'));
   await bucket.ready();
   if (!REPLIT_MODE) await importPracticeTracks(bucket);
-  const environment = {BUCKET:bucket,OWNER_TOKEN:token,OWNER_TOKEN_HASH:REPLIT_MODE ? ownerHash : undefined};
+  const environment = {BUCKET:bucket,OWNER_TOKEN:token,OWNER_TOKEN_HASH:REPLIT_MODE ? ownerHash : undefined,PRACTICE_MEDIA_SECRET:mediaSecret};
   let cleaning = false;
   async function cleanup() {
     if (cleaning) return;

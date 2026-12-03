@@ -41,20 +41,26 @@ export const practiceApi = (() => {
   }
 
   const MEDIA_SESSION_MS = 30 * 60 * 1000;
-  async function mediaSignature(env, expiresAt) {
-    const key = await crypto.subtle.importKey('raw',encoder.encode(env.OWNER_TOKEN),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  function mediaSecret(env) {
+    if (typeof env.PRACTICE_MEDIA_SECRET === 'string' && /^[a-f0-9]{64}$/.test(env.PRACTICE_MEDIA_SECRET)) return env.PRACTICE_MEDIA_SECRET;
+    return typeof env.OWNER_TOKEN === 'string' && env.OWNER_TOKEN.length >= 32 ? env.OWNER_TOKEN : null;
+  }
+
+  async function mediaSignature(secret, expiresAt) {
+    const key = await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
     const bytes = new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(`practice-media:${expiresAt}`)));
     return [...bytes].map(value=>value.toString(16).padStart(2,'0')).join('');
   }
 
   async function mediaAuthorized(request, env, now) {
-    if (typeof env.OWNER_TOKEN !== 'string' || env.OWNER_TOKEN.length < 32) return false;
+    const secret = mediaSecret(env);
+    if (!secret) return false;
     const value = (request.headers.get('Cookie') || '').split(';').map(part=>part.trim()).find(part=>part.startsWith('vocal_media='));
     const match = /^vocal_media=(\d{13})\.([a-f0-9]{64})$/.exec(value || '');
     if (!match) return false;
     const expiresAt = Number(match[1]);
     if (expiresAt <= now || expiresAt > now + MEDIA_SESSION_MS) return false;
-    const actual = match[2], expected = await mediaSignature(env,expiresAt);
+    const actual = match[2], expected = await mediaSignature(secret,expiresAt);
     let difference = 0;
     for (let i=0; i<expected.length; i++) difference |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
     return difference === 0;
@@ -300,9 +306,10 @@ export const practiceApi = (() => {
     const origin = request.headers.get('Origin');
     if (origin && !permittedOrigin(request, env)) reject(403, '这个网页地址未获准访问练声资料。');
     if (path === '/api/practice/playback' && request.method === 'POST') {
-      if (new URL(request.url).protocol !== 'https:' || typeof env.OWNER_TOKEN !== 'string' || env.OWNER_TOKEN.length < 32) reject(501,'该服务使用音频下载方式。');
+      const secret = mediaSecret(env);
+      if (url.protocol !== 'https:' || !secret) reject(501,'该服务使用音频下载方式。');
       const expiresAt = now + MEDIA_SESSION_MS;
-      const signature = await mediaSignature(env,expiresAt);
+      const signature = await mediaSignature(secret,expiresAt);
       return responseJSON({ready:true,expiresAt},200,{'Set-Cookie':`vocal_media=${expiresAt}.${signature}; Max-Age=${MEDIA_SESSION_MS/1000}; Path=/api/practice/track/; Secure; HttpOnly; SameSite=Strict`});
     }
     if (path === '/api/practice/catalog' && request.method === 'GET') {

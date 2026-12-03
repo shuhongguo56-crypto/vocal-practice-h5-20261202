@@ -1,0 +1,8 @@
+**/node_modules
+.git
+.env*
+cloud/dist
+docs
+tracks
+vocal-private-data
+**/*.test.mjs
