@@ -190,10 +190,24 @@ export const practiceApi = (() => {
     return new Response(request.method === 'HEAD' ? null : object.body, { status: range ? 206 : 200, headers });
   }
 
-  async function track(request, env, id) {
+  function mobileTrack(env,id) {
+    return Object.hasOwn(env.PRACTICE_MOBILE_TRACKS || {},id) ? env.PRACTICE_MOBILE_TRACKS[id] : null;
+  }
+
+  async function track(request, env, id, variantUpload) {
     if (!Object.hasOwn(tracks, id)) reject(404, '未找到示范音频。');
-    const expected = tracks[id], key = `practice-tracks/${id}`;
-    if (request.method === 'GET' || request.method === 'HEAD') return readAudio(request, env.BUCKET, key, expected);
+    const mobile = mobileTrack(env,id);
+    const mobileKey = `practice-playback/v1/${id}`;
+    if (variantUpload && !mobile) reject(404,'这首练习曲没有手机播放副本。');
+    const expected = variantUpload ? mobile : tracks[id];
+    const key = variantUpload ? mobileKey : `practice-tracks/${id}`;
+    if (!variantUpload && ['GET','HEAD'].includes(request.method)) {
+      const ready = mobile && await env.BUCKET.head(mobileKey);
+      if (ready && ready.size === mobile.size && ready.customMetadata?.sha256 === mobile.sha256) {
+        return readAudio(request,env.BUCKET,mobileKey,mobile);
+      }
+      return readAudio(request, env.BUCKET, key, expected);
+    }
     if (request.method !== 'PUT') reject(405, '不支持这个操作。');
     const result = await storeAudio(request, env.BUCKET, key, expected, { sha256: expected.sha256, customMetadata: { sha256: expected.sha256, permanent: 'true' } }, true);
     if (result.existing && (result.object.size !== expected.size || result.object.customMetadata?.sha256 !== expected.sha256)) reject(409, '已存在不同的永久示范文件，请检查部署。');
@@ -278,9 +292,9 @@ export const practiceApi = (() => {
     const url = new URL(request.url), path = url.pathname;
     if (!path.startsWith('/api/practice/')) return responseJSON({ error: '未找到接口。' }, 404);
     const now = Date.now();
-    const trackMatch = /^\/api\/practice\/track\/([a-z0-9-]+)$/.exec(path);
+    const trackMatch = /^\/api\/practice\/track\/([a-z0-9-]+)(\/mobile)?$/.exec(path);
     // Only native playback of permanent tracks may use the short-lived read cookie.
-    const mediaAccess = trackMatch && ['GET','HEAD'].includes(request.method) && await mediaAuthorized(request,env,now);
+    const mediaAccess = trackMatch && !trackMatch[2] && ['GET','HEAD'].includes(request.method) && await mediaAuthorized(request,env,now);
     if (!mediaAccess && !await authorize(request, env)) reject(401, '请使用自己的完整练声链接。');
     if (!env.BUCKET) reject(503, '练声同步服务尚未配置存储。');
     const origin = request.headers.get('Origin');
@@ -295,7 +309,7 @@ export const practiceApi = (() => {
       if (!Array.isArray(env.PRACTICE_CATALOG)) reject(503, '练习目录尚未配置。');
       return responseJSON(env.PRACTICE_CATALOG);
     }
-    if (trackMatch) return track(request, env, trackMatch[1]);
+    if (trackMatch) return track(request, env, trackMatch[1], Boolean(trackMatch[2]));
     if (path === '/api/practice/recordings') {
       if (context?.waitUntil) context.waitUntil(cleanup(env.BUCKET, now, 1).catch(() => {}));
       if (request.method === 'GET') return listRecordings(env, now);

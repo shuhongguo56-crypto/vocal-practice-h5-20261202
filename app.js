@@ -443,12 +443,13 @@ async function pushQueuedRecordings(localRows) {
     const local = new Map(localRows.map(row => [row.id,row]));
     for (const id of queue) {
       const row = local.get(id);
-      if (!row) { dequeueUpload(id); continue; }
+      // Another tab may have just queued a take after this tab read IndexedDB.
+      if (!row) continue;
       try {
         await state.cloud.uploadRecording(row);
         dequeueUpload(id);
       } catch (error) {
-        if (['DELETED','EXPIRED'].includes(error.code)) { dequeueUpload(id); continue; }
+        if (error.status === 410 || error.code === 'DELETED_OR_EXPIRED') { dequeueUpload(id); continue; }
         if (!state.syncWarning) toast('录音已保存在这台设备，恢复网络后会继续同步。');
         state.syncWarning = true;
         return;
@@ -582,12 +583,26 @@ async function publish() {
   if (state.upload) return;
   const note = $('#submit-note');
   const button = $('#publish-teacher');
-  let base, bearer, token;
+  let base, bearer, token, finalizing = false;
   const call = async (path,init={}) => {
     const response = await fetch(new URL(path,base), { ...init, redirect:'error', headers:{...init.headers,Authorization:bearer} });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.message || data.error || `收听服务请求失败（${response.status}）。`);
+    if (!response.ok) {
+      const error = new Error(data.message || data.error || `收听服务请求失败（${response.status}）。`);
+      error.status = response.status;
+      throw error;
+    }
     return data;
+  };
+  const retry = async (path,init) => {
+    for (const delay of [500,1500]) {
+      try { return await call(path,init); }
+      catch (error) {
+        if (!(error instanceof TypeError || error.status === 408 || error.status === 429 || error.status >= 500)) throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve,delay));
+    }
+    return call(path,init);
   };
   try {
     const selected = selectedRecordings();
@@ -601,26 +616,32 @@ async function publish() {
     button.disabled = true;
     $('#share-result').hidden = true;
     note.textContent = '正在准备今天的作业链接…';
-    const recordings = await withAudio(selected);
-    const metadata = recordings.map(({id,exerciseName,category,fileName,createdAt,duration,mimeType,blob}) => ({id,exerciseName,category,fileName,createdAt,duration,mimeType,size:blob.size}));
+    const metadata = selected.map(({id,exerciseName,category,fileName,createdAt,duration,mimeType,blob,size}) => ({id,exerciseName,category,fileName,createdAt,duration,mimeType,size:blob?.size ?? size}));
     const share = await call('/api/shares',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordings:metadata})});
     token = share.token;
-    if (!/^[a-f0-9]{64}$/.test(token) || !Array.isArray(share.uploads) || share.uploads.length !== recordings.length) throw new Error('收听服务返回了无效的链接信息。');
-    for (const [position,recording] of recordings.entries()) {
+    if (!/^[a-f0-9]{64}$/.test(token) || !Array.isArray(share.uploads) || share.uploads.length !== selected.length) throw new Error('收听服务返回了无效的链接信息。');
+    for (const [position,recording] of selected.entries()) {
       const entry = share.uploads.find(upload => upload.id === recording.id);
       const path = `/api/shares/${token}/audio/${recording.id}`;
       if (!entry || entry.url !== path) throw new Error('上传路径无效。');
-      note.textContent = `正在上传 ${position+1} / ${recordings.length} · ${recording.exerciseName}`;
-      await call(path,{method:'PUT',headers:{'Content-Type':recording.mimeType},body:recording.blob});
+      note.textContent = `正在上传 ${position+1} / ${selected.length} · ${recording.exerciseName}`;
+      const blob = await recordingBlob(recording);
+      await retry(path,{method:'PUT',headers:{'Content-Type':recording.mimeType},body:blob});
     }
-    await call(`/api/shares/${token}/finalize`,{method:'POST'});
+    finalizing = true;
+    const sharePath = `/api/shares/${token}`;
+    try { await retry(`${sharePath}/finalize`,{method:'POST'}); }
+    catch (error) {
+      const manifest = await call(sharePath).catch(() => null);
+      if (!manifest || !Array.isArray(manifest.recordings) || manifest.recordings.length !== selected.length) throw error;
+    }
     $('#teacher-url').value = new URL(`/teacher/${token}`,base).href;
     $('#share-result').hidden = false;
     $('#owner-token').value = '';
     remember('vocal-share-service',base.origin);
     note.textContent = '已生成。复制链接，在微信里发给老师。';
   } catch (error) {
-    if (base && bearer && /^[a-f0-9]{64}$/.test(token || '')) await call(`/api/shares/${token}`,{method:'DELETE'}).catch(() => {});
+    if (!finalizing && base && bearer && /^[a-f0-9]{64}$/.test(token || '')) await call(`/api/shares/${token}`,{method:'DELETE'}).catch(() => {});
     note.textContent = error instanceof TypeError ? '连不上线上收听服务，请检查地址和网络。' : message(error);
   } finally { state.upload = false; button.disabled = false; }
 }

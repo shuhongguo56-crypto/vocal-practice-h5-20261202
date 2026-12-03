@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { exercises } from '../catalog.js';
+import { mobileTracks } from '../mobile-tracks.js';
 import { DiskBucket } from './disk-bucket.mjs';
 import { practiceApi } from './practice-api.mjs';
 import app from './dist/server/index.js';
@@ -58,24 +59,27 @@ async function importPracticeTracks(bucket) {
   for (const exercise of exercises) {
     const track = practiceApi.tracks[exercise.id];
     if (!track) throw new Error(`未知练习曲 ${exercise.id}`);
-    const key = `practice-tracks/${exercise.id}`;
-    const existing = await bucket.head(key);
-    if (existing) {
-      if (existing.size !== track.size || existing.customMetadata?.sha256 !== track.sha256) {
-        throw new Error(`已有的练习曲与原始副本不符：${exercise.id}`);
-      }
-      continue;
-    }
-    const source = new URL(`../${exercise.audioUrl}`,import.meta.url);
-    if ((await stat(source)).size !== track.size) throw new Error(`练习曲长度不符：${exercise.id}`);
-    await bucket.put(key,createReadStream(source),{
-      onlyIf:{etagDoesNotMatch:'*'},
-      sha256:track.sha256,
-      expectedSize:track.size,
-      httpMetadata:{contentType:track.mimeType},
-      customMetadata:{sha256:track.sha256,permanent:'true'}
-    });
+    await importTrack(bucket,`practice-tracks/${exercise.id}`,exercise.audioUrl,track);
+    const mobile = mobileTracks[exercise.id];
+    if (mobile) await importTrack(bucket,`practice-playback/v1/${exercise.id}`,mobile.url,mobile,true);
   }
+}
+
+async function importTrack(bucket,key,path,track,optional=false) {
+  const existing = await bucket.head(key);
+  if (existing) {
+    if (existing.size !== track.size || existing.customMetadata?.sha256 !== track.sha256) throw new Error(`已有音频与校验清单不符：${key}`);
+    return;
+  }
+  const source = new URL(`../${path}`,import.meta.url);
+  let info;
+  try { info = await stat(source); }
+  catch (error) { if (optional && error.code === 'ENOENT') return; throw error; }
+  if (!info.isFile() || info.size !== track.size) throw new Error(`练习曲长度不符：${key}`);
+  await bucket.put(key,createReadStream(source),{
+    onlyIf:{etagDoesNotMatch:'*'},sha256:track.sha256,expectedSize:track.size,
+    httpMetadata:{contentType:track.mimeType},customMetadata:{sha256:track.sha256,permanent:'true'}
+  });
 }
 
 function errorResponse(response,status,message) {

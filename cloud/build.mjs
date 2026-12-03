@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { exercises } from '../catalog.js';
+import { mobileTracks } from '../mobile-tracks.js';
 
 const read = name => readFile(new URL(name, import.meta.url), 'utf8');
 const [apiSource, practiceSource, routeSource, html, script, styles] = await Promise.all([
@@ -52,6 +53,7 @@ const worker = [
   `const ownerAssets = ${JSON.stringify(ownerAssets)};`,
   `const embeddedPages = ${JSON.stringify({practicePage,teacherPage})};`,
   `const privateCatalog = ${JSON.stringify(privateCatalog)};`,
+  `const privateMobileTracks = ${JSON.stringify(mobileTracks)};`,
   routeSource
 ].join('\n');
 await writeFile(new URL('index.js',output),worker,'utf8');

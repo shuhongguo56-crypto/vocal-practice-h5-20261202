@@ -51,12 +51,21 @@ function validateManifest(payload) {
 
 function stopPlayers() {
   for (const entry of entries) {
+    entry.disposed = true;
     entry.audio.pause();
     entry.audio.removeAttribute('src');
     entry.audio.load();
+    releaseTemporaryAudio(entry);
   }
   entries = [];
   clearTimeout(expiryTimer);
+}
+
+function releaseTemporaryAudio(entry) {
+  entry.download?.abort();
+  entry.download = undefined;
+  if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
+  entry.objectUrl = undefined;
 }
 
 function showState(title, message, { loading = false, retry = false } = {}) {
@@ -81,6 +90,7 @@ function expireRecordings() {
     entry.audio.pause();
     entry.audio.removeAttribute('src');
     entry.audio.load();
+    releaseTemporaryAudio(entry);
     entry.audio.hidden = true;
     entry.article.classList.remove('is-playing');
     entry.status.textContent = '';
@@ -130,7 +140,7 @@ function renderRecording(recording, index) {
   retry.type = 'button';
   retry.setAttribute('aria-label', `重新加载${recording.exerciseName}的录音`);
   retry.hidden = true;
-  const entry = { recording, article, audio, status, error, retry, expired: false };
+  const entry = { recording, article, audio, status, error, retry, expired: false, disposed: false };
 
   audio.addEventListener('play', () => {
     if (entry.expired) { audio.pause(); return; }
@@ -156,15 +166,39 @@ function renderRecording(recording, index) {
     error.hidden = false;
     retry.hidden = false;
   });
-  retry.addEventListener('click', () => {
+  retry.addEventListener('click', async () => {
     expireRecordings();
-    if (entry.expired) return;
+    if (entry.expired || entry.disposed || entry.download) return;
     audio.pause();
-    audio.src = recording.audioUrl;
-    audio.load();
-    error.textContent = '已重新加载，请点击播放按钮。';
+    releaseTemporaryAudio(entry);
+    const controller = new AbortController();
+    entry.download = controller;
+    const timeout = setTimeout(()=>controller.abort(),120_000);
+    retry.disabled = true;
+    error.textContent = '正在加载录音…';
     error.hidden = false;
-    retry.hidden = true;
+    try {
+      const response = await fetch(recording.audioUrl,{signal:controller.signal,cache:'no-store',credentials:'omit',mode:'same-origin',redirect:'error'});
+      if (!response.ok) throw new Error('AUDIO_DOWNLOAD_FAILED');
+      const blob = await response.blob();
+      expireRecordings();
+      if (entry.expired || entry.disposed || entry.download !== controller) return;
+      if (!blob.size || blob.size > 95*1024*1024 || !blob.type.startsWith('audio/')) throw new Error('AUDIO_DOWNLOAD_FAILED');
+      entry.objectUrl = URL.createObjectURL(blob);
+      audio.src = entry.objectUrl;
+      audio.load();
+      error.textContent = '录音已加载，请再点播放。';
+      retry.hidden = true;
+    } catch {
+      if (!entry.expired && !entry.disposed && entry.download === controller) {
+        error.textContent = '暂时无法加载录音，请检查网络后再试。';
+        retry.hidden = false;
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (entry.download === controller) entry.download = undefined;
+      retry.disabled = false;
+    }
   });
   article.append(heading, audio, error, retry);
   entries.push(entry);
@@ -231,10 +265,11 @@ async function loadAssignment() {
 
 retryButton.addEventListener('click', loadAssignment);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) expireRecordings(); });
-window.addEventListener('pagehide', () => {
+window.addEventListener('pagehide', event => {
   pendingRequest?.abort();
   clearTimeout(expiryTimer);
-  for (const entry of entries) entry.audio.pause();
+  if (!event.persisted) stopPlayers();
+  else for (const entry of entries) entry.audio.pause();
 });
 window.addEventListener('pageshow', event => { if (event.persisted) expireRecordings(); });
 loadAssignment();

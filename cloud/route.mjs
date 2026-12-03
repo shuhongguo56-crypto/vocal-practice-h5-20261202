@@ -27,7 +27,7 @@ export default {
   async fetch(request,env,context) {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/api/practice/')) {
-      const response = await practiceApi.fetch(request,{...env,PRACTICE_CATALOG:privateCatalog},context);
+      const response = await practiceApi.fetch(request,{...env,PRACTICE_CATALOG:privateCatalog,PRACTICE_MOBILE_TRACKS:privateMobileTracks},context);
       if (response.ok && request.method === 'GET' && path === '/api/practice/recordings' && context?.waitUntil && Date.now() - lastShareCleanup > 900_000) {
         lastShareCleanup = Date.now();
         context.waitUntil(cleanupExpired(env.BUCKET,lastShareCleanup,1).catch(() => {}));
